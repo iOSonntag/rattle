@@ -1,5 +1,5 @@
 - Start date: 2027-01-01
-- RFC PR: (fill in after opening)
+- RFC PR: #1668
 - Tracking issue: #1250 (also covers #1490)
 
 # Summary
@@ -30,7 +30,7 @@ pub fn twice<S: Shape>(shape: &S) -> u32 {
 }
 ```
 
-The crate is proved, `Endless` included. The error comes only where a total function calls `twice` with an `Endless`. If the trait is an interface that others implement, its own crate may have no such call, and then nobody is told. `#[total]` on `area` in the trait is refused: "a trait's method can't say when it ends or panics unless it is `final`; say so on each impl's method".
+In the run that #1490 reports, the crate is proved, `Endless` included. The error comes only where a total function calls `twice` with an `Endless`. If the trait is an interface that others implement, its own crate may have no such call, and then nobody is told. `#[total]` on `area` in the trait is refused: "a trait's method can't say when it ends or panics unless it is `final`; say so on each impl's method".
 
 A `spec` with `total` on the trait's method does refuse `Endless` at its impl. But then no impl may keep its own `#[total]`, and it doesn't work for #1250, where the method is generic and its bound would need the `spec`:
 
@@ -67,16 +67,16 @@ pub trait Shape {
 
 Now `Endless` is refused at its impl, with an error such as "`Shape` says that `area` is total, but `Endless::area` may run forever or panic". A `Square` whose `area` ends needs no mark of its own. `twice` stays as it is, and its callers no longer have to show anything about `area`.
 
-With `#[total]` on both `put` and `write`, `write_twice` is proved as it stands above.
+With `#[total]` on both `put` and `write`, `write_twice` should be provable as it stands above.
 
 | Question | Answer |
 |---|---|
 | What does the mark promise? | What it does on a function: the method ends and doesn't panic, if the methods of its own bounds do |
 | Who proves it? | Each impl, for its own method |
 | May an impl still write `#[total]`? | Yes. It changes nothing |
-| May a total function call the method through a type parameter? | Yes, with nothing to show |
+| May a total function call the method through a type parameter? | Yes. It has nothing to show for the method itself, only for the methods of the method's own bounds that their trait doesn't mark. If `Sink` doesn't mark `put`, a caller of `write` still owes that `put` ends |
 | And through `&dyn Shape`? | As today, with `CallsEnd`. See question 4 |
-| Can the method do IO? | No, as in all total code |
+| Can the method do IO? | None of its own, as in all total code. What `REFERENCE.md` allows there stays allowed: a foreign function whose axiom says that it returns, and IO through a value that the method is passed |
 
 # Reference-level explanation
 
@@ -97,7 +97,7 @@ If the method has a `requires`, the promise holds for calls that meet it.
 
 Every impl: one that writes the method, one that a derive or a macro makes, and one that passes the call on, such as `impl<T: Shape> Shape for Box<T>`.
 
-On an impl's method, `#[partial]`, `total_if` and `panics_only_if` are refused if the trait has the mark.
+On an impl's method, `#[partial]`, `total_if` and `panics_only_if` are refused if the trait has the mark. `prove` refuses them, and a plain build doesn't look at them. See "What still builds".
 
 ## Where the mark stays refused
 
@@ -137,6 +137,23 @@ One limit of today stays: in a total function, a bound's generic method can't be
 3. Default methods, as question 1 is answered.
 
 Each step updates `GUIDE.md`, `REFERENCE.md` and the README of `statements`, and turns the `GuaranteeOnTrait` case for `#[total]` into an accepted one. Tests should cover each row of the tables above, an impl that calls an unmarked method of its own bound, and the circle between `put` and `write`.
+
+## What still builds
+
+| Step | Does code that builds today still build? | Does a crate that is proved today stay proved? |
+|---|---|---|
+| 1 and 2 | Yes | Yes. `prove` refuses the mark on a required method today, so no proved crate has it |
+| 3 | Yes, if `statements` raises the new errors, as it does today's | Not always, see below |
+
+As I read the sources, only the steps `contracts` and `theorem` reach the errors of `statements`, and `cargo rattle build` runs neither. So `#[partial]`, `total_if` or `panics_only_if` on an impl's method would stop only `prove`, as an override that isn't total does. The implementation has to keep it so, with a test that builds such an impl.
+
+After step 3, a proof can stop passing in three cases, which the release notes have to name:
+
+- an override of a marked default that isn't total,
+- an override with `#[partial]`, `total_if` or `panics_only_if`,
+- a marked default that calls an unmarked required method.
+
+Steps 1 and 2 can therefore come in any 0.1.x. Step 3 doesn't need to hold them up.
 
 No trait of the library gets the mark here. Each would be a change of its own, because it may break impls elsewhere.
 
@@ -178,7 +195,7 @@ Two mistakes would let a false proof pass, and both need a test that is refused:
 
 To settle here:
 
-1. May `#[total]` on a default method change its meaning as proposed? The other way is to keep today's meaning there, so that one word means two things within a trait. If it changes, doing so early breaks the least.
+1. May `#[total]` on a default method change its meaning as proposed? The other way is to keep today's meaning there, so that one word means two things within a trait. If it changes, when? No code stops building, but a proof may need work. So it could come in a 0.1.x with a line in the release notes, or wait for 0.2.
 2. A method that takes `self` by value may drop it. In `impl<T: Drop> Finish for Holder<T>`, that runs the drop of `T`, which no trait promises to end, so the rule above refuses the impl. Is that acceptable at first, or should the promise depend on the drop of `Self`?
 3. Should `#[never_panics]` get the same rules at once? Nothing seems to speak against it.
 
@@ -191,3 +208,4 @@ Can wait for the implementation:
 # Revisions
 
 - 2027-01-01: first draft.
+- 2027-01-01: what still builds after each step, and narrower answers on calls and on IO.
